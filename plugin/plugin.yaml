@@ -1,0 +1,36 @@
+name: hermeneus-alerts
+label: Hermeneus
+kind: platform
+version: 1.1.0
+description: Encrypted phone alerts for the Hermeneus app, plus a few dashboard routes it uses.
+author: Tethys
+homepage: https://github.com/Tethys-LLC/hermeneus-alerts
+license: MIT
+requires_hermes: ">=0.21.2"
+requires_env:
+  - name: HERMENEUS_ALERTS_URL
+    description: Address of the service that hands alerts to Apple.
+    prompt: Alert sender address (https)
+    password: false
+config_schema:
+  notify_cron:
+    type: str
+    choices: ["off", "errors", "all"]
+    default: "errors"
+    label: Alerts from scheduled tasks
+    description: "off sends nothing, errors sends only failed runs, all sends every alert."
+  notify_kanban:
+    type: str
+    choices: ["off", "errors", "all"]
+    default: "errors"
+    label: Alerts from kanban workers
+    description: "off sends nothing, errors sends only failed runs, all sends every alert."
+provides_hooks:
+  - pre_llm_call
+  - post_llm_call
+  - on_session_end
+  - pre_tool_call
+  - pre_approval_request
+  - subagent_start
+python_dependencies:
+  - cryptography

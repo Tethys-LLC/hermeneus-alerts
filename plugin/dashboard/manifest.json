@@ -1,0 +1,10 @@
+{
+  "name": "hermeneus-alerts",
+  "label": "Hermeneus alerts",
+  "description": "Routes the Hermeneus app uses: pairing, restart, git and provider limits.",
+  "icon": "Smartphone",
+  "version": "1.1.0",
+  "tab": {"hidden": true},
+  "entry": "dist/index.js",
+  "api": "plugin_api.py"
+}
