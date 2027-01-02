@@ -16,16 +16,16 @@ def lookup(module, name=None):
         return None
 
 
-def _env_home():
+def process_home():
     return Path(os.environ.get("HERMES_HOME", "").strip() or Path.home() / ".hermes").expanduser()
 
 
 def home_dir():
     get = lookup("hermes_constants", "get_hermes_home")
     try:
-        return Path(get()) if get else _env_home()
+        return Path(get()) if get else process_home()
     except (Exception, SystemExit):
-        return _env_home()
+        return process_home()
 
 
 def root_dir():
@@ -35,7 +35,7 @@ def root_dir():
             return Path(get())
         except (Exception, SystemExit):
             pass
-    home = _env_home()
+    home = process_home()
     return home.parent.parent if home.parent.name == "profiles" else home
 
 

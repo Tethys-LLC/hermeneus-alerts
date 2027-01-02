@@ -1,24 +1,27 @@
-"""One profile's chat memory and its six callbacks: which events alert, and what they say."""
+"""One profile's chat memory and its eight callbacks: which events alert, what they say, and how a run stands."""
 import functools
 import logging
 import time
 import uuid
 
-from . import VERSION, chats, host, keys, plaintext, sender, settings, silence, wire
+from . import VERSION, cards, chats, failures, host, keys, plaintext, sender, settings, silence, wire
 
 log = logging.getLogger("hermeneus_alerts")
 
 MARK = "_hermeneus_alerts_hook"      # how a serving copy sees that a profile has its own
 HOOKS = ("pre_llm_call", "post_llm_call", "on_session_end", "pre_tool_call",
-         "pre_approval_request", "subagent_start")
+         "pre_approval_request", "subagent_start", "post_tool_call", "post_approval_response",
+         "api_request_error", "pre_api_request", "pre_auxiliary_call")
 NATIVE = frozenset(
     "telegram discord whatsapp whatsapp_cloud slack signal mattermost matrix homeassistant email sms "
     "dingtalk feishu wecom wecom_callback weixin bluebubbles qqbot yuanbao irc line teams google_chat "
     "ntfy simplex buzz photon raft a2a".split())
 BOT_PLATFORMS = frozenset(("gui", "ios", "desktop", "tui"))
 AUTOMATION = ("cron", "kanban")
+MENDED = ("context_overflow", "payload_too_large", "long_context_tier")     # the host shortens the chat first, which takes a while
+AWAY = ("timeout", "overloaded", "server_error")     # after its last try the host may wait and start over, five times
 CHAT_ID_LIMIT = 256
-LABELS = {"approval": "Approval needed", "clarify": "Question", "turn_error": "Turn failed"}
+TITLES = {"approval": "{} needs your OK", "clarify": "{} has a question", "turn_error": "{} stopped"}
 
 
 def _prefixed(chat):
@@ -142,64 +145,93 @@ class ProfileAlerts:
             log.debug("no sender address; %s alert dropped", kind)
             return
         name = plaintext.one_line(host.bot_name(self.profile)) or "Hermes"
-        label = LABELS.get(kind)
         event = wire.Event(
             kind=kind, session_id=chat, reference=str(reference or uuid.uuid4().hex), source=source,
             is_subagent=is_subagent, sent_at=int(time.time()), profile=self.profile, bot_name=name,
-            title=f"{name} · {label}" if label else name, subtitle=subtitle, body=body,
+            title=TITLES.get(kind, "{}").replace("{}", name), subtitle=subtitle, body=body,
             request_id=request_id)
         self.sender.submit(sender.Job(kind, functools.partial(_prepare, event, address)))
 
     # callbacks
 
-    def _pre_llm_call(self, session_id=None, platform=None, **_):
+    def _pre_llm_call(self, session_id=None, platform=None, turn_id=None, **_):
         chat = self._chat(session_id, platform)
         if chat:
             self.replies.pop(chat)
             self._read_modes()
+            cards.feeder.began(chat, turn_id)
 
-    def _post_llm_call(self, session_id=None, platform=None, user_message=None,
-                       assistant_response=None, **_):
+    def _post_llm_call(self, session_id=None, platform=None, turn_id=None, assistant_response=None, **_):
         chat = self._chat(session_id, platform)
         if chat:
-            self.replies[chat] = (plaintext.message_text(user_message),
-                                  plaintext.message_text(assistant_response))
+            cards.feeder.goes_on(chat, turn_id)
+            self.replies[chat] = plaintext.message_text(assistant_response)
 
     def _on_session_end(self, session_id=None, platform=None, turn_id=None, completed=False,
                         failed=False, interrupted=False, turn_exit_reason=None, **_):
         chat = self._chat(session_id, platform)
         if not chat:
             return
-        captured = self.replies.pop(chat)
+        cards.feeder.ended(chat, turn_id)        # however it ended
+        reply = self.replies.pop(chat)
         self._read_modes()
         if interrupted:
             return
         reason = str(turn_exit_reason or "")
         if failed:
-            self._send(chat, "turn_error", turn_id, reason.strip() or "The turn ended before it was done.")
+            self._send(chat, "turn_error", turn_id, failures.plain(reason))
             return
-        if not (completed or reason.startswith("max_iterations_reached")) or not captured:
+        if not (completed or reason.startswith("max_iterations_reached")) or not reply:
             return
-        asked, reply = captured
         route = self._route(chat)
         if not route or not reply.strip() or silence.is_silent(reply, automation=bool(route[2])):
             return
-        self._send(chat, "reply", turn_id, silence.strip_marker(reply), subtitle=asked)
+        self._send(chat, "reply", turn_id, silence.strip_marker(reply))
 
-    def _pre_tool_call(self, tool_name=None, args=None, session_id=None, tool_call_id=None, **_):
+    def _pre_tool_call(self, tool_name=None, args=None, session_id=None, tool_call_id=None,
+                       turn_id=None, **_):
+        chat = self._chat(session_id)
         if tool_name != "clarify":
+            cards.feeder.stepped(chat, turn_id)
             return
+        cards.feeder.stands(chat, "question", turn_id)
         call = str(tool_call_id or "")
-        self._send(self._chat(session_id), "clarify", call, _question(args), request_id=call)
+        self._send(chat, "clarify", call, _question(args), request_id=call)
 
     def _pre_approval_request(self, command=None, description=None, session_id=None, surface=None,
-                              request_id=None, coalesced=False, **_):
+                              request_id=None, coalesced=False, turn_id=None, **_):
         if surface == "smart" or coalesced:
             return
+        cards.feeder.stands(self._chat(session_id), "approval", turn_id)
         request = str(request_id or "")
         # The tool call id is no substitute: one call can ask twice.
         self._send(self._chat(session_id), "approval", request, str(command or ""),
                    subtitle=str(description or ""), request_id=request)
+
+    def _post_tool_call(self, tool_name=None, session_id=None, turn_id=None, **_):
+        if tool_name == "clarify":
+            cards.feeder.stands(self._chat(session_id), "going", turn_id)
+
+    def _post_approval_response(self, session_id=None, turn_id=None, **_):
+        cards.feeder.stands(self._chat(session_id), "going", turn_id)
+
+    def _pre_api_request(self, session_id=None, turn_id=None, **_):
+        cards.feeder.goes_on(self._chat(session_id), turn_id)
+
+    def _pre_auxiliary_call(self, session_id=None, turn_id=None, aux_task=None, **_):
+        if aux_task == "compression":
+            cards.feeder.shortens(self._chat(session_id), turn_id)
+
+    def _api_request_error(self, session_id=None, platform=None, turn_id=None, retryable=None, reason=None,
+                           retry_count=None, max_retries=None, **_):
+        chat = self._chat(session_id, platform)
+        last = isinstance(retry_count, int) and isinstance(max_retries, int) and retry_count + 1 >= max_retries
+        if reason in MENDED or retryable and not last:
+            wait = cards.RETRIES
+        else:
+            wait = cards.PARKED if reason in AWAY else cards.REFUSED
+        cards.feeder.refused(chat, turn_id, wait,
+                             lambda: self._send(chat, "turn_error", turn_id, failures.refused(reason)))
 
     def _subagent_start(self, parent_session_id=None, child_session_id=None, **_):
         child = self._chat(child_session_id)

@@ -34,6 +34,17 @@ def _managed():
         return None          # never borrow the process environment of another profile
 
 
+def _from_the_main_process():
+    """With many profiles the host gives a setting of its environment to nobody but the profile at work, and to no route at
+    all. What a process was started with for the main home is the whole server's, like the main home's .env; what it was
+    started with for another profile stays that one's."""
+    try:
+        is_main = host.process_home().resolve() == host.root_dir().resolve()
+    except OSError:
+        return None
+    return os.environ.get(NAME) if is_main else None
+
+
 def _from_env_file():
     try:
         text = (host.root_dir() / ".env").read_text(encoding="utf-8", errors="replace")
@@ -67,7 +78,7 @@ def address():
     cached = _addresses.get(key)
     if cached and now - cached[0] < 5:
         return cached[1]
-    value = _clean(_managed()) or _from_env_file()
+    value = _clean(_managed()) or _from_env_file() or _clean(_from_the_main_process())
     if value and not _usable(value):
         log.warning("%s is not usable: it must be https (or http on this machine) "
                     "with no user, password, query or fragment", NAME)

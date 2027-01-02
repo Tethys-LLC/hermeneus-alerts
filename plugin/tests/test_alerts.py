@@ -54,7 +54,7 @@ class World:
                 queue.drain(time.monotonic() + 30)
         install, preview = keys.load() if self.relay.requests else (None, None)
         return [(r["json"], open_sealed(r["json"]["sealed"], install, preview)
-                 if r["json"]["sealed"] else None) for r in self.relay.requests]
+                 if r["json"]["sealed"] else None) for r in self.relay.requests if r["path"] != "/cards"]
 
     def kinds(self):
         return [outer["kind"] for outer, _ in self.sent()]
@@ -68,7 +68,8 @@ def world(host, relay):
 def test_registration_has_one_platform_and_one_callback_per_hook(world):  # A3
     assert sorted(world.manager._hooks) == sorted([
         "pre_llm_call", "post_llm_call", "on_session_end", "pre_tool_call",
-        "pre_approval_request", "subagent_start"])
+        "pre_approval_request", "subagent_start", "post_tool_call", "post_approval_response",
+         "api_request_error", "pre_api_request", "pre_auxiliary_call"])
     assert all(len(v) == 1 for v in world.manager._hooks.values())
     assert [p["name"] for p in world.ctx.platforms] == ["hermeneus"]
 
@@ -78,14 +79,14 @@ def test_a_completed_turn_sends_one_sealed_finished_alert(world):  # A19 A35 A39
     [(outer, content)] = world.sent()
     assert outer["kind"] == "reply" and outer["source"] == "bot" and outer["is_subagent"] is False
     assert content["title"] == "Hermes" and content["bot_name"] == "Hermes" and content["profile"] == ""
-    assert content["subtitle"] == "Plant what?" and content["body"] == "Beans, then peas."
+    assert content["subtitle"] == "" and content["body"] == "Beans, then peas."
     assert content["request_id"] == ""
     assert [content[k] for k in ("kind", "session_id", "event_id")] == [
         outer[k] for k in ("kind", "session_id", "event_id")]
     request = world.relay.requests[0]
     install, _ = keys.load()
     assert request["path"] == "/notify" and request["headers"]["Authorization"] == "Bearer " + install
-    assert request["headers"]["User-Agent"] == "hermeneus-alerts-plugin/1.1.0"
+    assert request["headers"]["User-Agent"] == "hermeneus-alerts-plugin/1.2.1"
     assert request["headers"]["Content-Type"] == "application/json" and install not in request["path"]  # A79
 
 
@@ -211,8 +212,10 @@ def test_an_interrupted_turn_sends_nothing_even_if_it_failed(world):  # A20
 
 
 @pytest.mark.parametrize("reason, body", [("all_retries_exhausted_no_response",
-                                           "all_retries_exhausted_no_response"),
-                                          (None, "The turn ended before it was done.")])
+                                           "The model did not answer, even after several tries."),
+                                          ("local_processing_error(secret /a/path)",
+                                           "Something went wrong on your server. Open the chat to see why."),
+                                          (None, "Something went wrong on your server. Open the chat to see why.")])
 def test_a_failed_turn_sends_one_failure_and_no_finished_alert(world, reason, body):  # A21 A39
     world.turn(failed=True, turn_exit_reason=reason)
     [(outer, content)] = world.sent()
@@ -261,7 +264,7 @@ def test_only_the_question_tool_sends_and_before_it_is_answered(world):  # A26 A
     world.ask()
     [(outer, content)] = world.sent()
     assert outer["kind"] == "clarify" and content["request_id"] == "call-1"
-    assert content["title"] == "Hermes · Question" and content["body"] == "Which one?"
+    assert content["title"] == "Hermes has a question" and content["body"] == "Which one?"
 
 
 @pytest.mark.parametrize("args, body", [
@@ -284,7 +287,7 @@ def test_an_approval_alerts_on_every_surface_a_person_answers(world, surface):  
     world.approve(surface=surface)
     [(outer, content)] = world.sent()
     assert (content["title"], content["subtitle"], content["body"], content["request_id"]) == (
-        "Hermes · Approval needed", "Delete", "rm -r x", "r1")
+        "Hermes needs your OK", "Delete", "rm -r x", "r1")
 
 
 def test_model_decided_approvals_send_nothing(world):  # A28
@@ -378,7 +381,7 @@ def test_the_bot_name_is_looked_up_for_each_alert(world):  # A37 A38
         world.host.write_meta("default", **meta)
         world.approve(request_id=f"r{n}")
         content = world.sent()[n][1]
-        assert content["bot_name"] == name and content["title"] == name + " · Approval needed"
+        assert content["bot_name"] == name and content["title"] == name + " needs your OK"
 
 
 def test_a_named_profile_falls_back_to_its_own_name(host, relay):  # A37
@@ -395,7 +398,7 @@ def test_every_kind_is_titled_with_the_bot(world):  # A38
     world.see()
     world.turn()
     world.turn(failed=True)
-    assert [c["title"] for _, c in world.sent()] == ["Hermes", "Hermes · Turn failed"]
+    assert [c["title"] for _, c in world.sent()] == ["Hermes", "Hermes stopped"]
 
 
 def test_an_approval_without_a_request_id_has_an_empty_one(world):  # A39
@@ -405,13 +408,14 @@ def test_an_approval_without_a_request_id_has_an_empty_one(world):  # A39
 
 
 def test_parts_of_a_message_are_alerted_as_text(world):  # A40
-    world.turn(user=[{"type": "text", "text": "look\nat"}, {"type": "image_url"}, {"text": "this"}])
-    assert world.sent()[0][1]["subtitle"] == "look at this"
+    world.turn(reply=[{"type": "text", "text": "look\nat"}, {"type": "image_url"}, {"text": "this"}])
+    assert world.sent()[0][1]["body"] == "look at this"
 
 
 def test_every_field_is_one_line_and_within_its_limit(world):  # A41 A42
     world.host.write_meta("default", bot_title="B\n" + "n" * 100)
-    world.turn(user="u " * 200, reply="r\n\n" * 500)
+    world.see()
+    world.approve(description="u " * 200, command="r\n\n" * 500)
     content = world.sent()[0][1]
     assert [len(content[k]) <= n for k, n in (("title", 80), ("subtitle", 120), ("body", 400),
                                               ("bot_name", 80))] == [True] * 4

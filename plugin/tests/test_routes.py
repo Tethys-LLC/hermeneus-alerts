@@ -19,7 +19,7 @@ from hermeneus_alerts_addon.web import build_router, gitops, restart, usage
 
 PLUGIN = Path(__file__).resolve().parents[1]
 BASE = "/api/plugins/hermeneus-alerts"
-ROUTES = ["GET /capabilities", "GET /pairing", "GET /provider-quota", "POST /git/branch",
+ROUTES = ["GET /capabilities", "GET /pairing", "GET /provider-quota", "POST /cards", "POST /git/branch",
           "POST /git/fetch", "POST /git/pull", "POST /restart"]
 JSON = {"Content-Type": "application/json"}
 
@@ -45,7 +45,7 @@ def address(host, value="https://alerts.example.org/", profile="default"):
 
 def test_capabilities_lists_the_mounted_routes_and_changes_nothing(host, client):  # A98 A65
     response = client.get(BASE + "/capabilities")
-    assert response.json() == {"plugin_version": "1.1.0", "routes": ROUTES}
+    assert response.json() == {"plugin_version": "1.2.1", "routes": ROUTES}
     assert response.headers["cache-control"] == "no-store" and not keys.folder().exists()
 
 
@@ -63,7 +63,7 @@ def test_pairing_returns_the_same_keys_every_time(host, client):  # A99 A97
     install, preview = keys.load()
     assert first.json() == {"relay_url": "https://alerts.example.org", "install_key": install,
                             "preview_key": base64.b64encode(preview).decode(), "platform": "hermeneus",
-                            "payload_version": 1, "plugin_version": "1.1.0"}
+                            "payload_version": 1, "plugin_version": "1.2.1"}
     assert first.headers["cache-control"] == "no-store"
 
 
@@ -100,7 +100,7 @@ def test_routes_answer_for_whichever_profile_the_host_scoped(host):  # A96
 
 def test_the_version_is_the_loaded_codes(client, monkeypatch):  # A101
     from hermeneus_alerts_addon import web
-    assert web.VERSION == "1.1.0"
+    assert web.VERSION == "1.2.1"
     monkeypatch.setattr(web, "VERSION", "9.9.9")
     assert client.get(BASE + "/capabilities").json()["plugin_version"] == "9.9.9"
 
@@ -574,3 +574,14 @@ def test_built_in_provider_names_match_the_hosts():  # contracts 1.5
     [table] = [node.value for node in tree.body if isinstance(node, ast.AnnAssign)
                and getattr(node.target, "id", "") == "_USAGE_FETCHERS"]
     assert {key.value for key in table.keys} == set(usage.BUILT_IN)
+
+
+def test_pairing_answers_when_the_host_gives_the_address_to_no_route(host, client, monkeypatch):
+    """Many bots, and the address only in what Hermes was started with."""
+    monkeypatch.setenv("HERMENEUS_ALERTS_URL", "https://own.example.org")
+    def refuse(key):
+        raise RuntimeError("unscoped")
+    host.modules["hermes_cli.config"].get_env_value = refuse
+    settings.reset()
+    answer = client.get(BASE + "/pairing")
+    assert answer.status_code == 200 and answer.json()["relay_url"] == "https://own.example.org"

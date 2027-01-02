@@ -316,11 +316,26 @@ def test_without_the_host_the_process_environment_is_used(monkeypatch):  # A66
     assert settings.address() == "https://env.example.org"
 
 
-def test_a_refusing_host_lookup_does_not_borrow_the_process_environment(host, monkeypatch):  # A66
-    monkeypatch.setenv(NAME, "https://someone-else.example.org")
+def unscoped(host):
+    """A Hermes with many profiles, on a route or a thread that belongs to none of them."""
     def refuse(key):
         raise RuntimeError("unscoped")
     host.modules["hermes_cli.config"].get_env_value = refuse
+
+
+def test_what_the_main_process_was_started_with_is_the_whole_servers(host, monkeypatch):  # A66
+    monkeypatch.setenv(NAME, " 'https://own.example.org' ")
+    with host.profile("garden"):
+        assert settings.address() == "https://own.example.org", "for a bot that has none of its own"
+    settings.reset()
+    unscoped(host)
+    assert settings.address() == "https://own.example.org"
+
+
+def test_the_address_another_profiles_process_was_started_with_is_not_borrowed(host, monkeypatch):  # A66
+    monkeypatch.setenv(NAME, "https://someone-else.example.org")
+    monkeypatch.setenv("HERMES_HOME", str(host.profile_dir("garden")))
+    unscoped(host)
     assert settings.address() == ""
 
 

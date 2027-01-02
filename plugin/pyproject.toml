@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hermeneus-alerts"
-version = "1.1.0"
+version = "1.2.1"
 description = "Encrypted phone alerts for a Hermes server."
 requires-python = ">=3.10"
 license = {text = "MIT"}

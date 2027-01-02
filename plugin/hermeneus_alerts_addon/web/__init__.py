@@ -4,7 +4,7 @@ import os
 from fastapi import APIRouter
 
 from .. import VERSION, keys, settings
-from . import common, gitops, restart, usage
+from . import cards, common, gitops, restart, usage
 
 
 def build_router():
@@ -32,6 +32,7 @@ def build_router():
 
     if os.name != "nt":
         restart.add(router)
+    cards.add(router)
     gitops.add(router)
     usage.add(router)
     return router

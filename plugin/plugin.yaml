@@ -1,8 +1,8 @@
 name: hermeneus-alerts
 label: Hermeneus
 kind: platform
-version: 1.1.0
-description: Encrypted phone alerts for the Hermeneus app, plus a few dashboard routes it uses.
+version: 1.2.1
+description: Encrypted phone alerts and the Live Activity of the Hermeneus app, plus a few dashboard routes it uses.
 author: Tethys
 homepage: https://github.com/Tethys-LLC/hermeneus-alerts
 license: MIT
@@ -32,5 +32,10 @@ provides_hooks:
   - pre_tool_call
   - pre_approval_request
   - subagent_start
+  - post_tool_call
+  - post_approval_response
+  - api_request_error
+  - pre_api_request
+  - pre_auxiliary_call
 python_dependencies:
   - cryptography

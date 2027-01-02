@@ -10,7 +10,8 @@ from hermeneus_alerts_addon import VERSION, adapter, settings
 
 PLUGIN = Path(__file__).resolve().parents[1]
 HOOKS = ["pre_llm_call", "post_llm_call", "on_session_end", "pre_tool_call",
-         "pre_approval_request", "subagent_start"]
+         "pre_approval_request", "subagent_start", "post_tool_call", "post_approval_response",
+         "api_request_error", "pre_api_request", "pre_auxiliary_call"]
 
 
 def load(name, path, **kwargs):
@@ -56,7 +57,7 @@ def test_the_version_is_the_same_everywhere():  # A6
         json.loads((PLUGIN / "dashboard" / "manifest.json").read_text())["version"],
         re.search(r'^version = "(.+)"$', (PLUGIN / "pyproject.toml").read_text(), re.M).group(1),
         VERSION]
-    assert found == ["1.1.0"] * 4
+    assert found == ["1.2.1"] * 4
 
 
 def test_the_platform_is_registered_as_the_contract_says(host):  # A5 A3

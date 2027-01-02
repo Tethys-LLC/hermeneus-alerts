@@ -93,13 +93,13 @@ def test_a_config_outage_never_breaks_a_served_hook(world):  # A15 A86
     assert world.kinds() == ["turn_error"]
 
 
-def test_someone_is_listening_for_the_six_hooks_only(world):  # A87
+def test_someone_is_listening_for_the_eight_hooks_only(world):  # A87
     bare = world.host.PluginManager()
     with world.host.profile("garden"):
         assert all(bare.has_hook(name) for name in serving.HOOKS)
-        assert not bare.has_hook("post_tool_call")
-        bare._hooks["post_tool_call"] = [print]
-        assert bare.has_hook("post_tool_call")
+        assert not bare.has_hook("post_llm_switch")
+        bare._hooks["post_llm_switch"] = [print]
+        assert bare.has_hook("post_llm_switch")
 
 
 @pytest.mark.parametrize("missing", ["invoke_hook", "has_hook", "iter_hook_callbacks"])

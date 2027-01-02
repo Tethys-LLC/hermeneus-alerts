@@ -21,11 +21,23 @@ def require_json(request: Request):
         raise HTTPException(415, "Send this request as JSON.")
 
 
+MAX_BODY = 16_384
+
+
+async def _body(request):
+    found = bytearray()
+    async for piece in request.stream():
+        found += piece
+        if len(found) > MAX_BODY:
+            raise HTTPException(413, "That is too long.")
+    return bytes(found)
+
+
 async def json_body(request, model):
     """The type check comes before the body is read, so it wins over a 422."""
     require_json(request)
     try:
-        return model.model_validate_json(await request.body())
+        return model.model_validate_json(await _body(request))
     except ValidationError as error:
         found = error.errors(include_url=False, include_context=False, include_input=False)
         raise RequestValidationError([{**e, "loc": ("body", *e["loc"])} for e in found]) from None

@@ -1,6 +1,6 @@
 # Hermeneus alerts
 
-A plugin for Hermes agent servers. It sends an encrypted alert to your phone when a chat finishes, fails, asks a question or waits for your approval. The Hermeneus app also uses it for pairing, restarting the dashboard, a few git actions and provider limits.
+A plugin for Hermes agent servers. It sends an encrypted alert to your phone when a bot replies, asks a question, waits for your approval or had to stop. The alert for a reply is the reply itself. While a chat runs it also keeps the card on your lock screen up to date (the Live Activity). The Hermeneus app also uses it for pairing, restarting the dashboard, a few git actions and provider limits.
 
 ## How an alert travels
 
@@ -10,12 +10,20 @@ The sender cannot read the title, your message, the reply, the question, the com
 
 The sender can see:
 
-- the kind of alert (finished, approval, question or failure)
+- the kind of alert (reply, approval, question or failure)
 - the chat id, as Hermes made it, in the clear
 - ids that let it group and de-duplicate alerts
 - whether the chat came from the app, the web UI or somewhere else, and whether it was a subagent
 - the time, and roughly how long the sealed text is
 - your install key, which names your server to it, and your server's network address
+
+The card on your lock screen is not sealed, because iOS itself draws it. So nothing worth sealing is sent for it, only:
+
+- the card's address from Apple, a new one for each card
+- whether the run goes on, waits for your approval, asks something or has ended
+- when the run began and how many steps it has taken
+
+The words on the card, such as the bot's name and the chat's title, are already on your phone and stay there.
 
 ## Before you install
 
@@ -23,7 +31,8 @@ The sender can see:
 - The install key is all it takes to send alerts in your server's name. Treat the key folder like a password file.
 - Once your phone opens an alert, its text can show on the lock screen. Turn off notification previews on the phone if that matters.
 - Approval commands pass through Hermes's secret redaction first. You will see masked commands, and a redactor can still miss a secret.
-- Alerts are not stored on disk. If Hermes is killed or restarted from the app, queued alerts are lost.
+- Alerts are not stored on disk. The addresses of cards on your lock screen are, with the chat they belong to, in `plugin-data/hermeneus-alerts/cards.json`, readable by your user only. Each goes when its run ends, some minutes after the process that ran it died, and after twelve hours at most. If Hermes is not running by then, it goes when Hermes starts again.
+- A card is good for ten minutes after the last word from your server. If Hermes is killed, or your server loses its line, the card loses its words after that time. If Hermes is killed or restarted from the app, queued alerts are lost.
 - Installing in one profile also covers profiles in the same Hermes process that have no copy of their own. To leave a profile out, add `hermeneus-alerts` to `plugins.disabled` in that profile's `config.yaml`.
 - The dashboard routes can restart the dashboard and run `git fetch`, `git pull` and new-branch commands on folders on your server.
 
@@ -75,6 +84,8 @@ To unpair every phone, for example after a key leaks, delete `plugin-data/hermen
 ## Run your own sender
 
 Point `HERMENEUS_ALERTS_URL` at your own service. It receives `POST /notify` with `Authorization: Bearer <install key>` and a JSON body with these fields: `v`, `kind`, `event_id`, `thread_id`, `collapse_id`, `session_id`, `source`, `is_subagent`, `sent_at` and `sealed`. Any 2xx answer means done. The plugin retries 5xx answers and network errors, and retries 429 only for approvals and questions. It never follows a redirect.
+
+For the card on the lock screen it receives `POST /cards` with the same header and the fields `v`, `card_token`, `environment`, `state` (`going`, `approval`, `question` or `ended`), `steps` and `started_at`. Answer 410 when Apple says the card is gone, 409 when this server has had enough for today (only the end is sent after that), 429 to be left alone for a while. A sender that answers 404 is taken as one that cannot do this, and the phone then takes its card away when you leave the app.
 
 Your sender should ignore an `event_id` it has seen in the last ten minutes.
 
